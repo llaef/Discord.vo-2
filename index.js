@@ -1,58 +1,82 @@
-const express = require('express');
-const app = express();
-const port = process.env.PORT || 3000;
+const {
+  joinVoiceChannel,
+  entersState,
+  VoiceConnectionStatus,
+} = require('@discordjs/voice');
 
-app.get('/', (req, res) => {
-  res.send('Bot is alive and running!');
-});
+const VOICE_CHANNEL_ID = process.env.CHANNEL_ID || '1553108072510259330';
+let isReconnecting = false;
+let currentConnection = null;
 
-app.listen(port, () => {
-  console.log(`Express server listening on port ${port}`);
-});
-
-const { Client, GatewayIntentBits, ChannelType } = require('discord.js');
-const { joinVoiceChannel, entersState, VoiceConnectionStatus } = require('@discordjs/voice');
-
-const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildVoiceStates,
-  ],
-});
-
-client.once('clientReady', async () => {
-  console.log(`Logged in as ${client.user.tag}!`);
-
-  const channelId = '1553108072510259330';
+async function joinTargetVoice(client) {
+  if (isReconnecting) return;
+  isReconnecting = true;
 
   try {
-    const channel = await client.channels.fetch(channelId);
-
-    if (
-      !channel ||
-      (channel.type !== ChannelType.GuildVoice && channel.type !== ChannelType.GuildStageVoice)
-    ) {
-      console.log('Voice channel not found or invalid ID!');
+    const channel = await client.channels.fetch(VOICE_CHANNEL_ID);
+    if (!channel || !channel.isVoiceBased()) {
+      console.log('Voice channel not found or invalid');
       return;
+    }
+
+    if (currentConnection) {
+      try {
+        currentConnection.destroy();
+      } catch {}
     }
 
     const connection = joinVoiceChannel({
       channelId: channel.id,
       guildId: channel.guild.id,
       adapterCreator: channel.guild.voiceAdapterCreator,
-      selfDeaf: true,
+      selfDeaf: false,
       selfMute: false,
+    });
+
+    currentConnection = connection;
+
+    connection.on(VoiceConnectionStatus.Disconnected, async () => {
+      try {
+        await Promise.race([
+          entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
+          entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
+        ]);
+      } catch {
+        console.log('Voice disconnected, retrying in 8s...');
+        connection.destroy();
+        currentConnection = null;
+        setTimeout(() => joinTargetVoice(client), 8_000);
+      }
+    });
+
+    connection.on(VoiceConnectionStatus.Destroyed, () => {
+      currentConnection = null;
     });
 
     connection.on('error', (err) => {
       console.error('Voice connection error:', err.message);
     });
 
-    await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
-    console.log(`Successfully connected to ${channel.name}`);
+    console.log(`Joined voice channel: ${channel.id}`);
   } catch (err) {
-    console.error('Failed to fetch/join voice channel:', err.message);
+    console.error('Failed to join voice, retrying in 10s:', err.message);
+    setTimeout(() => joinTargetVoice(client), 10_000);
+  } finally {
+    isReconnecting = false;
   }
+}
+
+client.once('ready', () => {
+  console.log(`Logged in as ${client.user.tag}`);
+  joinTargetVoice(client);
 });
 
-client.login(process.env.DISCORD_TOKEN);
+setInterval(() => {
+  if (!client.isReady()) return;
+  const guild = client.guilds.cache.find((g) => g.channels.cache.has(VOICE_CHANNEL_ID));
+  const me = guild?.members?.me;
+  if (guild && me && me.voice?.channelId !== VOICE_CHANNEL_ID) {
+    console.log('Not in target voice channel, reconnecting...');
+    joinTargetVoice(client);
+  }
+}, 300_000);
