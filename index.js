@@ -24,7 +24,6 @@ client.once('ready', () => {
     console.log(`Logged in as ${client.user.tag}!`);
  const channelId = '1553108072510259330'; 
     const channel = client.channels.cache.get(channelId);
-
     if (channel) {
         joinVoiceChannel({
             channelId: channel.id,
