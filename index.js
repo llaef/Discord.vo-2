@@ -1,5 +1,5 @@
 const express = require('express');
-const { Client } = require('discord.js-selfbot-v13');
+const { Client, GatewayIntentBits } = require('discord.js');
 const {
   joinVoiceChannel,
   entersState,
@@ -19,7 +19,10 @@ if (!TOKEN) {
   process.exit(1);
 }
 
-const client = new Client();
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+});
+
 let isReconnecting = false;
 let currentConnection = null;
 
@@ -35,9 +38,7 @@ async function joinTargetVoice() {
     }
 
     if (currentConnection) {
-      try {
-        currentConnection.destroy();
-      } catch {}
+      try { currentConnection.destroy(); } catch {}
     }
 
     const connection = joinVoiceChannel({
@@ -82,19 +83,17 @@ async function joinTargetVoice() {
 }
 
 client.once('ready', () => {
-  console.log(`Logged in as ${client.user?.tag || 'account'}`);
+  console.log(`Logged in as ${client.user.tag}`);
   joinTargetVoice();
 });
 
-client.on('error', (err) => {
-  console.error('Client error:', err.message);
-});
+client.on('error', (err) => console.error('Client error:', err.message));
 
 setInterval(() => {
   if (!client.isReady()) return;
-  const guild = client.guilds.cache.find((g) => g.channels.cache.has(VOICE_CHANNEL_ID));
-  const me = guild?.members?.me;
-  if (guild && me && me.voice?.channelId !== VOICE_CHANNEL_ID) {
+  const channel = client.channels.cache.get(VOICE_CHANNEL_ID);
+  const me = channel?.guild?.members?.me;
+  if (me && me.voice?.channelId !== VOICE_CHANNEL_ID) {
     console.log('Not in target voice channel, reconnecting...');
     joinTargetVoice();
   }
